@@ -263,30 +263,78 @@ def _build_launch_map(zecom, mp_name):
         return {}
         
     mp_lower = mp_name.lower()
-    candidates = []
-    if "lazada" in mp_lower or "shopee" in mp_lower:
-        candidates = ["LAZ & SHP Launch Date", "Lazada & Shopee Launch Dates"]
-    elif "zalora" in mp_lower:
-        candidates = ["Tiktok & Zalora Launch Dates", "ZAL Launch Date", "ZAL & TK Launch Date", "ZAL & TK\nLaunch Date"]
-    elif "tiktok" in mp_lower:
-        candidates = ["Tiktok & Zalora Launch Dates", "ZAL & TK Launch Date", "ZAL & TK\nLaunch Date", "TKTK Launch Date"]
+    
+    # Normalize list of columns to map normalized name -> original name, excluding generic launch date columns
+    norm_map = {}
+    for c in zecom.columns:
+        c_str = str(c).strip()
+        c_norm = c_str.lower().replace(" ", "").replace("\n", "").replace("&", "and").replace("_", "").replace("-", "")
         
-    col_name = None
-    for c in candidates:
-        if c in zecom.columns:
-            col_name = c
-            break
+        # Precise exclusions for generic "Launch Date(s)" and ".com Launch Dates" and "changes"
+        c_lower_stripped = c_str.lower()
+        if c_norm in ("launchdate", "launchdates"):
+            continue
+        if "changes" in c_lower_stripped:
+            continue
+        if ".com" in c_lower_stripped:
+            continue
             
-    if not col_name:
-        for c in ["Launch Date", "LaunchDate", "Launch_Date"]:
-            if c in zecom.columns:
-                col_name = c
+        norm_map[c_norm] = c
+
+    col_name = None
+    
+    # Candidates for Lazada & Shopee
+    if "lazada" in mp_lower or "shopee" in mp_lower:
+        laz_shp_candidates = [
+            "lazandshplaunchdate",
+            "lazadaandshopeelaunchdate",
+            "lazadaandshopeelaunchdates",
+            "shopeeandlazadalaunchdate",
+            "shopeeandlazadalaunchdates",
+            "lazandshplaunchdates"
+        ]
+        for cand in laz_shp_candidates:
+            if cand in norm_map:
+                col_name = norm_map[cand]
                 break
                 
+    # Candidates for Zalora
+    elif "zalora" in mp_lower:
+        zal_candidates = [
+            "zalandtklaunchdate",
+            "tiktokandzaloralaunchdate",
+            "tiktokandzaloralaunchdates",
+            "zaloralaunchdate",
+            "zallaunchdate",
+            "zallaunchdates",
+            "zaloralaunchdates"
+        ]
+        for cand in zal_candidates:
+            if cand in norm_map:
+                col_name = norm_map[cand]
+                break
+                
+    # Candidates for TikTok
+    elif "tiktok" in mp_lower:
+        tk_candidates = [
+            "zalandtklaunchdate",
+            "tiktokandzaloralaunchdate",
+            "tiktokandzaloralaunchdates",
+            "tktklaunchdate",
+            "tktklaunchdates",
+            "tiktoklaunchdate",
+            "tiktoklaunchdates"
+        ]
+        for cand in tk_candidates:
+            if cand in norm_map:
+                col_name = norm_map[cand]
+                break
+
+    # Substring fallbacks on the filtered columns only
     if not col_name:
-        for c in zecom.columns:
-            c_norm = c.lower().replace(" ", "").replace("_", "").replace("-", "")
-            if "launchdate" in c_norm:
+        for c in norm_map.values():
+            c_lower = str(c).lower()
+            if "launch" in c_lower and "date" in c_lower:
                 col_name = c
                 break
                 
@@ -349,8 +397,8 @@ def _apply_exclusion(article_no, tc_stock, excl_map, max_0, sku=None):
         return None
     excl_status = excl_map[match_key]
     if excl_status == "Inactive":
-        # If Max 0 is already Yes, no need to set max 0 again
-        max_action = "" if max_0 == "Yes" else "Set max 0"
+        # If Max 0 is already Yes, no need to set max again
+        max_action = "" if max_0 == "Yes" else "Set max"
         return ("Inactive", "Inactive as per AM Request", max_action)
     if excl_status == "Active":
         if tc_stock >= 1:
@@ -385,7 +433,7 @@ def _sku_logic(mp_status, mp_stock, ecom_status, tc_status,
 
         max_action = ""
         if comment == "Due to Ecom No" and max_0 == "No":
-            max_action = "Set max 0"
+            max_action = "Set max"
         elif comment in ("Due to 0 Stock", "Ecom Yes with Stock") and max_0 == "Yes":
             max_action = "Remove max"
 
@@ -531,7 +579,7 @@ def run_sku_validation(data, country):
         excl_inactive = has_excl & (excl_val == "Inactive")
         df.loc[excl_inactive, "Final Status"] = "Inactive"
         df.loc[excl_inactive, "Comments"] = "Inactive as per AM Request"
-        df.loc[excl_inactive, "Max Setup"] = np.where(df.loc[excl_inactive, "Max 0"] == "Yes", "", "Set max 0")
+        df.loc[excl_inactive, "Max Setup"] = np.where(df.loc[excl_inactive, "Max 0"] == "Yes", "", "Set max")
 
         # Exclusion = Active
         excl_active = has_excl & (excl_val == "Active")
@@ -554,7 +602,7 @@ def run_sku_validation(data, country):
         df.loc[cond_active, "Comments"] = "Ecom Yes with Stock"
         
         comment_is_ecom_no = df["Comments"] == "Due to Ecom No"
-        df.loc[no_excl & comment_is_ecom_no & (df["Max 0"] == "No"), "Max Setup"] = "Set max 0"
+        df.loc[no_excl & comment_is_ecom_no & (df["Max 0"] == "No"), "Max Setup"] = "Set max"
         
         comment_is_stock_or_ecom_active = df["Comments"].isin(["Due to 0 Stock", "Ecom Yes with Stock"])
         df.loc[no_excl & comment_is_stock_or_ecom_active & (df["Max 0"] == "Yes"), "Max Setup"] = "Remove max"
@@ -738,7 +786,7 @@ def run_pid_validation(data, country):
         excl_inactive = has_excl & (excl_val == "Inactive")
         df.loc[excl_inactive, "Final Status"] = "Inactive"
         df.loc[excl_inactive, "Comments"] = "Inactive as per AM Request"
-        df.loc[excl_inactive, "Max Setup"] = np.where(df.loc[excl_inactive, "Max 0"] == "Yes", "", "Set max 0")
+        df.loc[excl_inactive, "Max Setup"] = np.where(df.loc[excl_inactive, "Max 0"] == "Yes", "", "Set max")
 
         # Exclusion = Active
         excl_active = has_excl & (excl_val == "Active")
@@ -802,7 +850,7 @@ def run_pid_validation(data, country):
         # Remarks
         df["Remarks"] = "All Good"
         not_fc = ~final_check_bool
-        df.loc[not_fc, "Remarks"] = "Update status to " + df.loc[not_fc, "Final Status"]
+        df.loc[not_fc, "Remarks"] = "Change to " + df.loc[not_fc, "Final Status"]
 
         fc_not_sc = final_check_bool & (df["MP Stock"] != df["TC Stock"])
         
@@ -821,6 +869,8 @@ def run_pid_validation(data, country):
 
         inactive_fc_not_sc = fc_not_sc & (df["Final Status"] != "Active")
         df.loc[inactive_fc_not_sc, "Remarks"] = "Stock not pushed due to Inactive Status"
+
+        df["Update 0"] = np.where((df["TC Stock"] <= 0) & (df["MP Stock"] > 0), "Yes", "")
 
         # Convert numeric columns to object type to allow string '#N/A' overwrites for invalid rows
         for col in ["TC Stock", "Reserved Stock"]:
